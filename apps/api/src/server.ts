@@ -1,0 +1,47 @@
+import path from "node:path";
+import dotenv from "dotenv";
+import { loadBackendEnv } from "./config/env";
+import { createApp } from "./http/app";
+import { OpenAICompatibleClient } from "./infrastructure/ai/openai-compatible.client";
+
+dotenv.config({ path: path.resolve(__dirname, "../.env") });
+dotenv.config({ path: path.resolve(__dirname, "../../../.env") });
+
+function bootstrap(): void {
+  let env;
+  try {
+    env = loadBackendEnv(process.env);
+  } catch (error) {
+    const safeMessage =
+      error instanceof Error
+        ? error.message
+        : "Konfigurasi environment backend gagal dimuat.";
+    console.error(`[Startup Error] ${safeMessage}`);
+    process.exit(1);
+  }
+
+  const aiClient = new OpenAICompatibleClient({
+    baseURL: env.AI_BASE_URL,
+    apiKey: env.AI_API_KEY,
+    model: env.AI_MODEL,
+    timeoutMs: env.AI_TIMEOUT_MS,
+  });
+
+  const app = createApp({
+    webOrigin: env.WEB_ORIGIN,
+    aiClient,
+  });
+
+  app.listen(env.API_PORT, () => {
+    console.info(
+      JSON.stringify({
+        timestamp: new Date().toISOString(),
+        event: "server_started",
+        port: env.API_PORT,
+        webOrigin: env.WEB_ORIGIN,
+      })
+    );
+  });
+}
+
+bootstrap();
