@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { AppError } from "../errors/app-error";
+import { AppError } from "../errors/app-error.js";
 
 const HttpUrlSchema = z
   .string()

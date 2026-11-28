@@ -1,7 +1,7 @@
 import type { ApiErrorPayload } from "@customcraft/shared";
 import type { NextFunction, Request, Response } from "express";
-import { AppError } from "../../errors/app-error";
-import { logSafeRequestError } from "../logger";
+import { AppError } from "../../errors/app-error.js";
+import { logSafeRequestError } from "../logger.js";
 
 interface BodyParserError extends Error {
   status?: number;

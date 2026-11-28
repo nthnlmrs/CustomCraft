@@ -2,13 +2,13 @@ import type { HealthResponse } from "@customcraft/shared";
 import { ExtractRequestSchema, QuoteRequestEnvelopeSchema } from "@customcraft/shared";
 import express from "express";
 import cors from "cors";
-import type { AIClient } from "../application/ports/ai-client";
-import { ExtractOrderService } from "../application/services/extract-order.service";
-import { QuoteOrderService } from "../application/services/quote-order.service";
-import { getCatalogConfig } from "../config/pricing.config";
-import { AppError } from "../errors/app-error";
-import { errorHandler, notFoundHandler } from "./middleware/error-handler";
-import { requestIdMiddleware } from "./middleware/request-id";
+import type { AIClient } from "../application/ports/ai-client.js";
+import { ExtractOrderService } from "../application/services/extract-order.service.js";
+import { QuoteOrderService } from "../application/services/quote-order.service.js";
+import { getCatalogConfig } from "../config/pricing.config.js";
+import { AppError } from "../errors/app-error.js";
+import { errorHandler, notFoundHandler } from "./middleware/error-handler.js";
+import { requestIdMiddleware } from "./middleware/request-id.js";
 
 export interface AppDependencies {
   webOrigin: string;

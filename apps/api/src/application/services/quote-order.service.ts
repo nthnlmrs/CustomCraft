@@ -1,7 +1,7 @@
 import type { QuoteResponse } from "@customcraft/shared";
-import { calculateQuotation } from "../../domain/pricing";
-import { evaluateOrderSpecification } from "../../domain/specification";
-import { AppError } from "../../errors/app-error";
+import { calculateQuotation } from "../../domain/pricing.js";
+import { evaluateOrderSpecification } from "../../domain/specification.js";
+import { AppError } from "../../errors/app-error.js";
 
 export class QuoteOrderService {
   execute(specificationInput: Record<string, unknown>): QuoteResponse {

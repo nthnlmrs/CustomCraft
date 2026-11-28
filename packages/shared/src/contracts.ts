@@ -3,8 +3,8 @@ import type {
   LogoPosition,
   Material,
   OrderSpecificationField,
-} from "./catalog";
-import type { ConfirmedOrderSpecification, RawOrderSpecification } from "./schemas";
+} from "./catalog.js";
+import type { ConfirmedOrderSpecification, RawOrderSpecification } from "./schemas.js";
 
 export type SpecificationStatus = "incomplete" | "ready";
 

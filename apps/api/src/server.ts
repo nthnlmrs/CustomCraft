@@ -1,8 +1,8 @@
 import path from "node:path";
 import dotenv from "dotenv";
-import { loadBackendEnv } from "./config/env";
-import { createApp } from "./http/app";
-import { OpenAICompatibleClient } from "./infrastructure/ai/openai-compatible.client";
+import { loadBackendEnv } from "./config/env.js";
+import { createApp } from "./http/app.js";
+import { OpenAICompatibleClient } from "./infrastructure/ai/openai-compatible.client.js";
 
 dotenv.config({ path: path.resolve(__dirname, "../.env") });
 dotenv.config({ path: path.resolve(__dirname, "../../../.env") });

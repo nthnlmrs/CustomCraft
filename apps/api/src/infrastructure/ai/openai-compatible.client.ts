@@ -13,9 +13,9 @@ import {
   RawOrderSpecificationSchema,
   normalizeSpecificationRecord,
 } from "@customcraft/shared";
-import type { AIClient } from "../../application/ports/ai-client";
-import { AppError } from "../../errors/app-error";
-import { EXTRACTION_SYSTEM_PROMPT } from "./system-prompt";
+import type { AIClient } from "../../application/ports/ai-client.js";
+import { AppError } from "../../errors/app-error.js";
+import { EXTRACTION_SYSTEM_PROMPT } from "./system-prompt.js";
 
 export interface OpenAICompatibleConfig {
   baseURL: string;

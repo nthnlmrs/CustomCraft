@@ -6,8 +6,8 @@ import {
 import {
   evaluateOrderSpecification,
   mergeOrderSpecifications,
-} from "../../domain/specification";
-import type { AIClient } from "../ports/ai-client";
+} from "../../domain/specification.js";
+import type { AIClient } from "../ports/ai-client.js";
 
 export class ExtractOrderService {
   constructor(private readonly aiClient: AIClient) {}

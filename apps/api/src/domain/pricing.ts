@@ -7,9 +7,9 @@ import {
   PRODUCTION_COST_PER_UNIT,
   QUANTITY_DISCOUNT_TIERS,
   SETUP_COST_PER_ORDER,
-} from "../config/pricing.config";
-import { AppError } from "../errors/app-error";
-import { evaluateOrderSpecification } from "./specification";
+} from "../config/pricing.config.js";
+import { AppError } from "../errors/app-error.js";
+import { evaluateOrderSpecification } from "./specification.js";
 
 export function getDiscountRateForQuantity(quantity: number): number {
   for (const tier of QUANTITY_DISCOUNT_TIERS) {

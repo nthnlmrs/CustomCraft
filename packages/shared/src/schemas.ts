@@ -8,7 +8,7 @@ import {
   MAX_ORDER_QUANTITY,
   MIN_ORDER_QUANTITY,
   ORDER_SPECIFICATION_FIELDS,
-} from "./catalog";
+} from "./catalog.js";
 
 export const MaterialSchema = z.enum(MATERIALS, {
   errorMap: () => ({
