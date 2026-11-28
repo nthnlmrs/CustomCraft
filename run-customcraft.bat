@@ -64,10 +64,10 @@ if "!WEB_ORIGIN!"=="" set "NEEDS_API_ENV=1"
 
 if "!NEEDS_API_ENV!"=="1" (
   call :setup_api_env
-) else (
-  echo [OK] Konfigurasi apps\api\.env sudah lengkap ^(Model: !AI_MODEL!^).
-  echo.
 )
+
+REM 4. Uji koneksi ke provider AI sebelum menjalankan server
+call :verify_ai_connection
 
 echo [1/2] Membuka terminal Backend ^(http://localhost:!API_PORT!^)...
 start "CustomCraft Backend (API)" cmd /k "cd /d ""%~dp0"" && npm run dev:api"
@@ -111,7 +111,7 @@ if "!AI_API_KEY!"=="" (
 if not "!AI_MODEL!"=="" goto ask_timeout
 echo [Info] Mencoba mendeteksi model dari !AI_BASE_URL!/models ...
 set "DETECTED_MODEL="
-for /f "usebackq delims=" %%M in (`powershell -NoProfile -Command "try { $r = Invoke-RestMethod -Uri '!AI_BASE_URL!/models' -Headers @{ Authorization = 'Bearer !AI_API_KEY!' } -TimeoutSec 10; if ($r.data -and $r.data.Count -gt 0) { $r.data[0].id } } catch {}"`) do (
+for /f "usebackq delims=" %%M in (`powershell -NoProfile -Command "try { $r = Invoke-RestMethod -Uri ($env:AI_BASE_URL + '/models') -Headers @{ Authorization = ('Bearer ' + $env:AI_API_KEY) } -TimeoutSec 10; if ($r.data -and $r.data.Count -gt 0) { $r.data[0].id } } catch {}"`) do (
   set "DETECTED_MODEL=%%M"
 )
 
@@ -152,13 +152,66 @@ if "!PORT_INPUT!"=="" (
 )
 
 :ask_origin
-if not "!WEB_ORIGIN!"=="" goto write_api_env
+if not "!WEB_ORIGIN!"=="" goto save_initial_env
 set /p "ORIGIN_INPUT=Masukkan WEB_ORIGIN [default http://localhost:3000]: "
 if "!ORIGIN_INPUT!"=="" (
   set "WEB_ORIGIN=http://localhost:3000"
 ) else (
   set "WEB_ORIGIN=!ORIGIN_INPUT!"
 )
+
+:save_initial_env
+call :write_api_env
+goto :eof
+
+:verify_ai_connection
+echo [Cek AI] Menguji koneksi ke !AI_BASE_URL! ...
+set "AI_CHECK_STATUS="
+set "AI_CHECK_INFO="
+for /f "usebackq tokens=1,* delims=|" %%A in (`powershell -NoProfile -Command "try { $r = Invoke-RestMethod -Uri ($env:AI_BASE_URL + '/models') -Headers @{ Authorization = ('Bearer ' + $env:AI_API_KEY) } -TimeoutSec 10; $models = @(); if ($r.data) { $models = @($r.data | ForEach-Object { $_.id }) }; if ($models.Count -gt 0 -and -not ($models -contains $env:AI_MODEL)) { Write-Output ('MODEL_MISMATCH|' + $models[0]) } else { Write-Output ('OK|' + $env:AI_MODEL) } } catch { Write-Output ('FAIL|' + $_.Exception.Message) }"`) do (
+  set "AI_CHECK_STATUS=%%A"
+  set "AI_CHECK_INFO=%%B"
+)
+
+if "!AI_CHECK_STATUS!"=="OK" (
+  echo [OK] Provider AI terhubung ^(Model: !AI_MODEL!^).
+  echo.
+  goto :eof
+)
+
+if "!AI_CHECK_STATUS!"=="MODEL_MISMATCH" (
+  echo [Peringatan] Koneksi berhasil, tetapi model "!AI_MODEL!" tidak terdaftar di provider.
+  echo [Info] Model yang terdeteksi pada provider: !AI_CHECK_INFO!
+  set /p "MODEL_FIX=Masukkan AI_MODEL baru [Enter untuk pakai !AI_CHECK_INFO!, ketik - untuk tetap pakai !AI_MODEL!]: "
+  if "!MODEL_FIX!"=="" (
+    set "AI_MODEL=!AI_CHECK_INFO!"
+    call :write_api_env
+  ) else if not "!MODEL_FIX!"=="-" (
+    set "AI_MODEL=!MODEL_FIX!"
+    call :write_api_env
+  )
+  echo [OK] Provider AI terhubung ^(Model: !AI_MODEL!^).
+  echo.
+  goto :eof
+)
+
+echo.
+echo [Gagal] Tidak dapat terhubung ke provider AI di: !AI_BASE_URL!
+if not "!AI_CHECK_INFO!"=="" echo [Detail] !AI_CHECK_INFO!
+echo [Info] AI_API_KEY tetap dipertahankan. Masukkan AI_BASE_URL yang baru ^(misal URL tunnel terbaru^).
+echo.
+
+:reask_base_url
+set "NEW_BASE_URL="
+set /p "NEW_BASE_URL=Masukkan AI_BASE_URL baru ^(contoh: https://xxx.trycloudflare.com/v1^): "
+if "!NEW_BASE_URL!"=="" (
+  echo [Peringatan] AI_BASE_URL tidak boleh kosong.
+  goto reask_base_url
+)
+if "!NEW_BASE_URL:~-1!"=="/" set "NEW_BASE_URL=!NEW_BASE_URL:~0,-1!"
+set "AI_BASE_URL=!NEW_BASE_URL!"
+call :write_api_env
+goto verify_ai_connection
 
 :write_api_env
 (
@@ -169,8 +222,5 @@ if "!ORIGIN_INPUT!"=="" (
   echo API_PORT=!API_PORT!
   echo WEB_ORIGIN=!WEB_ORIGIN!
 ) > "apps\api\.env"
-
-echo.
-echo [OK] File apps\api\.env berhasil disimpan!
-echo.
+echo [OK] Konfigurasi apps\api\.env disimpan.
 goto :eof
