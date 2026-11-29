@@ -18,6 +18,10 @@ out/
 # Testing & coverage
 coverage/
 
+# Evaluation outputs & captured datasets
+eval/results/
+eval/captured-dataset.json
+
 # Logs
 logs/
 *.log

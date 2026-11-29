@@ -7,12 +7,14 @@ import { ExtractOrderService } from "../application/services/extract-order.servi
 import { QuoteOrderService } from "../application/services/quote-order.service.js";
 import { getCatalogConfig } from "../config/pricing.config.js";
 import { AppError } from "../errors/app-error.js";
+import type { DatasetCaptureService } from "../infrastructure/capture/dataset-capture.service.js";
 import { errorHandler, notFoundHandler } from "./middleware/error-handler.js";
 import { requestIdMiddleware } from "./middleware/request-id.js";
 
 export interface AppDependencies {
   webOrigin: string;
   aiClient: AIClient;
+  datasetCaptureService?: DatasetCaptureService;
 }
 
 export function createApp(deps: AppDependencies): express.Express {
@@ -66,7 +68,7 @@ export function createApp(deps: AppDependencies): express.Express {
     }
   });
 
-  app.post("/api/quote", (req, res, next) => {
+  app.post("/api/quote", async (req, res, next) => {
     try {
       const parsedEnvelope = QuoteRequestEnvelopeSchema.safeParse(req.body);
       if (!parsedEnvelope.success) {
@@ -78,6 +80,19 @@ export function createApp(deps: AppDependencies): express.Express {
       }
 
       const result = quoteOrderService.execute(parsedEnvelope.data.specification);
+
+      if (deps.datasetCaptureService) {
+        try {
+          await deps.datasetCaptureService.captureConfirmedOrder({
+            sourceTurns: parsedEnvelope.data.sourceTurns,
+            aiInitialSpecification: parsedEnvelope.data.aiInitialSpecification,
+            confirmedSpecification: result.specification,
+          });
+        } catch {
+          // Kegagalan penulisan dataset capture tidak boleh menggagalkan respons /api/quote
+        }
+      }
+
       res.status(200).json(result);
     } catch (err) {
       next(err);

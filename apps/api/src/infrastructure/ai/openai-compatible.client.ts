@@ -1,3 +1,4 @@
+import { performance } from "node:perf_hooks";
 import OpenAI, {
   APIConnectionError,
   APIConnectionTimeoutError,
@@ -7,21 +8,37 @@ import OpenAI, {
   PermissionDeniedError,
   RateLimitError,
 } from "openai";
-import type { ChatCompletionCreateParamsNonStreaming } from "openai/resources/chat/completions";
-import type { RawOrderSpecification } from "@customcraft/shared";
+import type {
+  ChatCompletionCreateParamsNonStreaming,
+  ChatCompletionMessageParam,
+} from "openai/resources/chat/completions";
+import type { ApiErrorCode, RawOrderSpecification } from "@customcraft/shared";
 import {
   RawOrderSpecificationSchema,
   normalizeSpecificationRecord,
 } from "@customcraft/shared";
 import type { AIClient } from "../../application/ports/ai-client.js";
 import { AppError } from "../../errors/app-error.js";
-import { EXTRACTION_SYSTEM_PROMPT } from "./system-prompt.js";
+import type { ExtractionStrategy } from "./system-prompt.js";
+import {
+  buildSelfRepairUserPrompt,
+  getSystemPromptForStrategy,
+} from "./system-prompt.js";
 
 export interface OpenAICompatibleConfig {
   baseURL: string;
   apiKey: string;
   model: string;
   timeoutMs: number;
+  defaultStrategy?: ExtractionStrategy;
+}
+
+export interface ExtractionWithMetadataResult {
+  specification: RawOrderSpecification | null;
+  firstAttemptValid: boolean;
+  repaired: boolean;
+  latencyMs: number;
+  errorCode: ApiErrorCode | null;
 }
 
 export interface ChatCompletionResponseLike {
@@ -42,6 +59,18 @@ export interface ChatCompletionsSDK {
     };
   };
 }
+
+type ValidationAttemptOutcome =
+  | {
+      valid: true;
+      data: RawOrderSpecification;
+    }
+  | {
+      valid: false;
+      rawContent: string | null;
+      errorSummary: string;
+      appError: AppError;
+    };
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -218,6 +247,7 @@ export class OpenAICompatibleClient implements AIClient {
   private readonly client: ChatCompletionsSDK;
   private readonly model: string;
   private readonly timeoutMs: number;
+  private readonly defaultStrategy: ExtractionStrategy;
 
   constructor(config: OpenAICompatibleConfig, sdkClient?: ChatCompletionsSDK) {
     if (!config.baseURL?.trim() || !config.apiKey?.trim() || !config.model?.trim()) {
@@ -228,6 +258,7 @@ export class OpenAICompatibleClient implements AIClient {
 
     this.model = config.model;
     this.timeoutMs = config.timeoutMs;
+    this.defaultStrategy = config.defaultStrategy ?? "few-shot-repair";
     this.client =
       sdkClient ??
       new OpenAI({
@@ -237,38 +268,194 @@ export class OpenAICompatibleClient implements AIClient {
   }
 
   async extractOrderSpecification(message: string): Promise<RawOrderSpecification> {
-    let completion: ChatCompletionResponseLike;
+    const { result, thrownError } = await this.executeExtraction(
+      message,
+      this.defaultStrategy
+    );
+
+    if (thrownError || result.specification === null) {
+      throw (
+        thrownError ??
+        AppError.ai(
+          "AI_INVALID_RESPONSE",
+          502,
+          "Struktur JSON dari layanan AI tidak sesuai skema spesifikasi."
+        )
+      );
+    }
+
+    return result.specification;
+  }
+
+  async extractWithMetadata(
+    message: string,
+    strategy: ExtractionStrategy = this.defaultStrategy
+  ): Promise<ExtractionWithMetadataResult> {
+    const { result } = await this.executeExtraction(message, strategy);
+    return result;
+  }
+
+  private async executeExtraction(
+    message: string,
+    strategy: ExtractionStrategy
+  ): Promise<{
+    result: ExtractionWithMetadataResult;
+    thrownError: AppError | null;
+  }> {
+    const startTime = performance.now();
+    const systemPrompt = getSystemPromptForStrategy(strategy);
+    const initialMessages: ChatCompletionMessageParam[] = [
+      { role: "system", content: systemPrompt },
+      { role: "user", content: message },
+    ];
+
+    let firstCompletion: ChatCompletionResponseLike;
+    let jsonFormatSupported = true;
 
     try {
-      completion = await this.sendCompletionRequest(message, true);
+      const response = await this.requestWithFormatFallback(initialMessages, true);
+      firstCompletion = response.completion;
+      jsonFormatSupported = response.jsonFormatSupported;
+    } catch (providerErr) {
+      const mapped = mapProviderError(providerErr);
+      return {
+        result: {
+          specification: null,
+          firstAttemptValid: false,
+          repaired: false,
+          latencyMs: Math.round((performance.now() - startTime) * 100) / 100,
+          errorCode: mapped.code,
+        },
+        thrownError: mapped,
+      };
+    }
+
+    const firstValidation = this.inspectCompletion(firstCompletion);
+    if (firstValidation.valid) {
+      return {
+        result: {
+          specification: firstValidation.data,
+          firstAttemptValid: true,
+          repaired: false,
+          latencyMs: Math.round((performance.now() - startTime) * 100) / 100,
+          errorCode: null,
+        },
+        thrownError: null,
+      };
+    }
+
+    // Validation-Guided Self-Repair hanya aktif untuk strategi "few-shot-repair" (maksimal 1x retry).
+    if (strategy !== "few-shot-repair") {
+      return {
+        result: {
+          specification: null,
+          firstAttemptValid: false,
+          repaired: false,
+          latencyMs: Math.round((performance.now() - startTime) * 100) / 100,
+          errorCode: firstValidation.appError.code,
+        },
+        thrownError: firstValidation.appError,
+      };
+    }
+
+    const repairMessages: ChatCompletionMessageParam[] = [
+      ...initialMessages,
+      {
+        role: "assistant",
+        content: firstValidation.rawContent ?? "",
+      },
+      {
+        role: "user",
+        content: buildSelfRepairUserPrompt(firstValidation.errorSummary),
+      },
+    ];
+
+    let repairCompletion: ChatCompletionResponseLike;
+    try {
+      const repairResponse = await this.requestWithFormatFallback(
+        repairMessages,
+        jsonFormatSupported
+      );
+      repairCompletion = repairResponse.completion;
+    } catch (repairProviderErr) {
+      const mapped = mapProviderError(repairProviderErr);
+      return {
+        result: {
+          specification: null,
+          firstAttemptValid: false,
+          repaired: false,
+          latencyMs: Math.round((performance.now() - startTime) * 100) / 100,
+          errorCode: mapped.code,
+        },
+        thrownError: mapped,
+      };
+    }
+
+    const repairValidation = this.inspectCompletion(repairCompletion);
+    if (repairValidation.valid) {
+      return {
+        result: {
+          specification: repairValidation.data,
+          firstAttemptValid: false,
+          repaired: true,
+          latencyMs: Math.round((performance.now() - startTime) * 100) / 100,
+          errorCode: null,
+        },
+        thrownError: null,
+      };
+    }
+
+    return {
+      result: {
+        specification: null,
+        firstAttemptValid: false,
+        repaired: false,
+        latencyMs: Math.round((performance.now() - startTime) * 100) / 100,
+        errorCode: repairValidation.appError.code,
+      },
+      thrownError: repairValidation.appError,
+    };
+  }
+
+  private async requestWithFormatFallback(
+    messages: ChatCompletionMessageParam[],
+    preferJsonObjectFormat: boolean
+  ): Promise<{
+    completion: ChatCompletionResponseLike;
+    jsonFormatSupported: boolean;
+  }> {
+    try {
+      const completion = await this.sendCompletionRequest(
+        messages,
+        preferJsonObjectFormat
+      );
+      return {
+        completion,
+        jsonFormatSupported: preferJsonObjectFormat,
+      };
     } catch (firstError) {
-      if (!isUnsupportedResponseFormatError(firstError)) {
-        throw mapProviderError(firstError);
+      if (!preferJsonObjectFormat || !isUnsupportedResponseFormatError(firstError)) {
+        throw firstError;
       }
 
       // Fallback satu kali tanpa response_format apabila provider menolak fitur tersebut dengan HTTP 400.
-      try {
-        completion = await this.sendCompletionRequest(message, false);
-      } catch (fallbackError) {
-        throw mapProviderError(fallbackError);
-      }
+      const fallbackCompletion = await this.sendCompletionRequest(messages, false);
+      return {
+        completion: fallbackCompletion,
+        jsonFormatSupported: false,
+      };
     }
-
-    return this.parseAndValidateCompletion(completion);
   }
 
   private async sendCompletionRequest(
-    userMessage: string,
+    messages: ChatCompletionMessageParam[],
     useJsonObjectFormat: boolean
   ): Promise<ChatCompletionResponseLike> {
     const requestBody: ChatCompletionCreateParamsNonStreaming = {
       model: this.model,
       temperature: 0,
       stream: false,
-      messages: [
-        { role: "system", content: EXTRACTION_SYSTEM_PROMPT },
-        { role: "user", content: userMessage },
-      ],
+      messages,
       ...(useJsonObjectFormat ? { response_format: { type: "json_object" } } : {}),
     };
 
@@ -278,62 +465,95 @@ export class OpenAICompatibleClient implements AIClient {
     });
   }
 
-  private parseAndValidateCompletion(
+  private inspectCompletion(
     completion: ChatCompletionResponseLike
-  ): RawOrderSpecification {
+  ): ValidationAttemptOutcome {
     if (
       !completion ||
       !Array.isArray(completion.choices) ||
       completion.choices.length === 0
     ) {
-      throw AppError.ai(
-        "AI_INVALID_RESPONSE",
-        502,
-        "Respons layanan AI tidak memiliki pilihan hasil."
-      );
+      return {
+        valid: false,
+        rawContent: null,
+        errorSummary: "Respons tidak memiliki choices.",
+        appError: AppError.ai(
+          "AI_INVALID_RESPONSE",
+          502,
+          "Respons layanan AI tidak memiliki pilihan hasil."
+        ),
+      };
     }
 
     const firstChoice = completion.choices[0];
     const content = firstChoice?.message?.content;
 
     if (typeof content !== "string" || content.trim().length === 0) {
-      throw AppError.ai(
-        "AI_INVALID_RESPONSE",
-        502,
-        "Konten respons layanan AI kosong."
-      );
+      return {
+        valid: false,
+        rawContent: null,
+        errorSummary: "Konten respons kosong atau null.",
+        appError: AppError.ai(
+          "AI_INVALID_RESPONSE",
+          502,
+          "Konten respons layanan AI kosong."
+        ),
+      };
     }
 
     let parsedJson: unknown;
     try {
       parsedJson = JSON.parse(content);
-    } catch {
-      throw AppError.ai(
-        "AI_INVALID_RESPONSE",
-        502,
-        "Respons layanan AI bukan format JSON yang valid."
-      );
+    } catch (syntaxErr) {
+      const parseDetail =
+        syntaxErr instanceof Error ? syntaxErr.message : "SyntaxError saat JSON.parse";
+      return {
+        valid: false,
+        rawContent: content,
+        errorSummary: `Format bukan JSON murni yang valid (${parseDetail}).`,
+        appError: AppError.ai(
+          "AI_INVALID_RESPONSE",
+          502,
+          "Respons layanan AI bukan format JSON yang valid."
+        ),
+      };
     }
 
     if (!isPlainObject(parsedJson)) {
-      throw AppError.ai(
-        "AI_INVALID_RESPONSE",
-        502,
-        "Respons layanan AI harus berupa objek JSON."
-      );
+      return {
+        valid: false,
+        rawContent: content,
+        errorSummary: "Output JSON harus berupa objek, bukan array atau primitif.",
+        appError: AppError.ai(
+          "AI_INVALID_RESPONSE",
+          502,
+          "Respons layanan AI harus berupa objek JSON."
+        ),
+      };
     }
 
     const normalized = normalizeSpecificationRecord(parsedJson);
     const validated = RawOrderSpecificationSchema.safeParse(normalized);
 
     if (!validated.success) {
-      throw AppError.ai(
-        "AI_INVALID_RESPONSE",
-        502,
-        "Struktur JSON dari layanan AI tidak sesuai skema spesifikasi."
-      );
+      const issueSummary = validated.error.issues
+        .map((issue) => `${issue.path.join(".") || "root"}: ${issue.message}`)
+        .join("; ");
+      return {
+        valid: false,
+        rawContent: content,
+        errorSummary: issueSummary,
+        appError: AppError.ai(
+          "AI_INVALID_RESPONSE",
+          502,
+          "Struktur JSON dari layanan AI tidak sesuai skema spesifikasi."
+        ),
+      };
     }
 
-    return validated.data;
+    return {
+      valid: true,
+      data: validated.data,
+    };
   }
 }

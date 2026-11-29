@@ -57,9 +57,20 @@ const BackendEnvSchema = z.object({
     .optional()
     .default("http://localhost:3000")
     .pipe(HttpUrlSchema),
+  ENABLE_DATASET_CAPTURE: z.boolean().default(false),
 });
 
 export type BackendEnv = z.infer<typeof BackendEnvSchema>;
+
+export function resolveDatasetCaptureEnabled(
+  rawEnv: Record<string, string | undefined>
+): boolean {
+  if (rawEnv.NODE_ENV === "test") {
+    return false;
+  }
+  const rawVal = rawEnv.ENABLE_DATASET_CAPTURE?.trim().toLowerCase();
+  return rawVal === "true" || rawVal === "1";
+}
 
 /**
  * Memvalidasi environment variables backend saat startup.
@@ -84,6 +95,7 @@ export function loadBackendEnv(
       rawEnv.WEB_ORIGIN !== undefined && rawEnv.WEB_ORIGIN.trim() !== ""
         ? rawEnv.WEB_ORIGIN
         : undefined,
+    ENABLE_DATASET_CAPTURE: resolveDatasetCaptureEnabled(rawEnv),
   });
 
   if (!parsed.success) {

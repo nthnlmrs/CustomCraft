@@ -107,6 +107,8 @@ export type ExtractRequest = z.infer<typeof ExtractRequestSchema>;
 export const QuoteRequestEnvelopeSchema = z
   .object({
     specification: z.record(z.unknown()),
+    sourceTurns: z.array(z.string().max(MAX_EXTRACT_MESSAGE_LENGTH)).max(50).optional(),
+    aiInitialSpecification: RawOrderSpecificationSchema.optional(),
   })
   .strict();
 

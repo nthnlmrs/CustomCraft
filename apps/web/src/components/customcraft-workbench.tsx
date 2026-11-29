@@ -141,6 +141,9 @@ export function CustomCraftWorkbench() {
   const [message, setMessage] = useState<string>("");
   const [form, setForm] = useState<EditableSpecificationForm>(EMPTY_FORM);
   const [hasExtracted, setHasExtracted] = useState<boolean>(false);
+  const [sourceTurns, setSourceTurns] = useState<string[]>([]);
+  const [aiInitialSpecification, setAiInitialSpecification] =
+    useState<RawOrderSpecification | null>(null);
 
   const [isExtracting, setIsExtracting] = useState<boolean>(false);
   const [isQuoting, setIsQuoting] = useState<boolean>(false);
@@ -194,6 +197,8 @@ export function CustomCraftWorkbench() {
     setMessage("");
     setForm(EMPTY_FORM);
     setHasExtracted(false);
+    setSourceTurns([]);
+    setAiInitialSpecification(null);
     setErrorMessage(null);
     setValidationIssues([]);
     setQuotation(null);
@@ -225,6 +230,33 @@ export function CustomCraftWorkbench() {
         logoPosition: spec.logoPosition ?? "",
         logoWidthCm: spec.logoWidthCm !== null ? String(spec.logoWidthCm) : "",
       });
+      setSourceTurns((prev) => [...prev, trimmed]);
+      setAiInitialSpecification((prevAi) => ({
+        quantity:
+          spec.quantity !== currentSpecification.quantity
+            ? spec.quantity
+            : (prevAi?.quantity ?? null),
+        color:
+          spec.color !== currentSpecification.color
+            ? spec.color
+            : (prevAi?.color ?? null),
+        material:
+          spec.material !== currentSpecification.material
+            ? spec.material
+            : (prevAi?.material ?? null),
+        customizationMethod:
+          spec.customizationMethod !== currentSpecification.customizationMethod
+            ? spec.customizationMethod
+            : (prevAi?.customizationMethod ?? null),
+        logoPosition:
+          spec.logoPosition !== currentSpecification.logoPosition
+            ? spec.logoPosition
+            : (prevAi?.logoPosition ?? null),
+        logoWidthCm:
+          spec.logoWidthCm !== currentSpecification.logoWidthCm
+            ? spec.logoWidthCm
+            : (prevAi?.logoWidthCm ?? null),
+      }));
       setMessage("");
       setHasExtracted(true);
       setQuotation(null);
@@ -249,7 +281,10 @@ export function CustomCraftWorkbench() {
 
     try {
       const payload = buildSpecificationPayload(form);
-      const response = await requestOrderQuotation(payload);
+      const response = await requestOrderQuotation(payload, {
+        sourceTurns: sourceTurns.length > 0 ? sourceTurns : undefined,
+        aiInitialSpecification: aiInitialSpecification ?? undefined,
+      });
       setQuotation(response.quotation);
       setIsQuoteStale(false);
     } catch (error) {
@@ -793,9 +828,13 @@ export function CustomCraftWorkbench() {
               </div>
             )}
 
-            <p className="mt-5 border-t border-slate-200 pt-4 text-xs text-slate-500">
-              Harga menggunakan data simulasi untuk keperluan purwarupa.
-            </p>
+            <div className="mt-5 space-y-1.5 border-t border-slate-200 pt-4 text-xs text-slate-500">
+              <p>Harga menggunakan data simulasi untuk keperluan purwarupa.</p>
+              <p>
+                Teks pesanan dan spesifikasi yang dikonfirmasi disimpan secara lokal
+                untuk evaluasi purwarupa.
+              </p>
+            </div>
           </section>
         </div>
       </div>

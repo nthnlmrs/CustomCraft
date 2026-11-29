@@ -321,7 +321,10 @@ describe("OpenAICompatibleClient (AI Adapter)", () => {
         choices: [{ message: { content: "Maaf, saya tidak mengerti." } }],
       });
 
-    const adapter = new OpenAICompatibleClient(TEST_CONFIG, createMockSdk(createMock));
+    const adapter = new OpenAICompatibleClient(
+      { ...TEST_CONFIG, defaultStrategy: "zero-shot" },
+      createMockSdk(createMock)
+    );
 
     await expect(
       adapter.extractOrderSpecification("Saya mau 50 topi hitam")
@@ -330,6 +333,155 @@ describe("OpenAICompatibleClient (AI Adapter)", () => {
     });
 
     expect(createMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("12. self-repair berhasil memperbaiki output invalid pada retry ke-1", async () => {
+    const createMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                quantity: 100,
+                color: "hitam",
+                material: "kulit",
+                customizationMethod: "bordir",
+                logoPosition: "depan",
+                logoWidthCm: 8,
+              }),
+            },
+          },
+        ],
+      })
+      .mockResolvedValueOnce({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                quantity: 100,
+                color: "hitam",
+                material: null,
+                customizationMethod: "bordir",
+                logoPosition: "depan",
+                logoWidthCm: 8,
+              }),
+            },
+          },
+        ],
+      });
+
+    const adapter = new OpenAICompatibleClient(TEST_CONFIG, createMockSdk(createMock));
+    const meta = await adapter.extractWithMetadata(
+      "Saya mau 100 topi hitam bahan kulit bordir di depan 8 cm",
+      "few-shot-repair"
+    );
+
+    expect(createMock).toHaveBeenCalledTimes(2);
+    const secondCallMessages = createMock.mock.calls[1]?.[0]?.messages ?? [];
+    expect(secondCallMessages).toHaveLength(4);
+    expect(secondCallMessages[2]?.role).toBe("assistant");
+    expect(secondCallMessages[3]?.role).toBe("user");
+    expect(String(secondCallMessages[3]?.content)).toContain("material");
+
+    expect(meta.firstAttemptValid).toBe(false);
+    expect(meta.repaired).toBe(true);
+    expect(meta.errorCode).toBeNull();
+    expect(meta.latencyMs).toBeGreaterThanOrEqual(0);
+    expect(meta.specification).toEqual({
+      quantity: 100,
+      color: "hitam",
+      material: null,
+      customizationMethod: "bordir",
+      logoPosition: "depan",
+      logoWidthCm: 8,
+    });
+  });
+
+  it("13. self-repair berhenti setelah 1x retry dan melempar AI_INVALID_RESPONSE jika tetap gagal", async () => {
+    const createMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        choices: [{ message: { content: "```json\n{ invalid }\n```" } }],
+      })
+      .mockResolvedValueOnce({
+        choices: [{ message: { content: "Masih bukan JSON yang valid" } }],
+      });
+
+    const adapter = new OpenAICompatibleClient(TEST_CONFIG, createMockSdk(createMock));
+
+    await expect(
+      adapter.extractOrderSpecification("Pesan 50 topi hitam bahan drill")
+    ).rejects.toMatchObject({
+      code: "AI_INVALID_RESPONSE",
+    });
+    expect(createMock).toHaveBeenCalledTimes(2);
+
+    const createMockMeta = vi
+      .fn()
+      .mockResolvedValueOnce({
+        choices: [{ message: { content: "{ broken" } }],
+      })
+      .mockResolvedValueOnce({
+        choices: [{ message: { content: "{ still_broken" } }],
+      });
+    const metaAdapter = new OpenAICompatibleClient(
+      TEST_CONFIG,
+      createMockSdk(createMockMeta)
+    );
+    const meta = await metaAdapter.extractWithMetadata(
+      "Pesan 50 topi hitam",
+      "few-shot-repair"
+    );
+
+    expect(createMockMeta).toHaveBeenCalledTimes(2);
+    expect(meta).toMatchObject({
+      specification: null,
+      firstAttemptValid: false,
+      repaired: false,
+      errorCode: "AI_INVALID_RESPONSE",
+    });
+  });
+
+  it("14. self-repair tidak dipicu pada error 401, 429, maupun timeout", async () => {
+    const cases = [
+      {
+        err: new AuthenticationError(
+          401,
+          { message: "Unauthorized" },
+          "Unauthorized",
+          new globalThis.Headers()
+        ),
+        expectedCode: "AI_AUTHENTICATION_ERROR",
+      },
+      {
+        err: new RateLimitError(
+          429,
+          { message: "Too Many Requests" },
+          "Too Many Requests",
+          new globalThis.Headers()
+        ),
+        expectedCode: "AI_RATE_LIMIT_ERROR",
+      },
+      {
+        err: new APIConnectionTimeoutError({ message: "Timed out" }),
+        expectedCode: "AI_TIMEOUT_ERROR",
+      },
+    ] as const;
+
+    for (const item of cases) {
+      const mockFn = vi.fn().mockRejectedValueOnce(item.err);
+      const adapter = new OpenAICompatibleClient(TEST_CONFIG, createMockSdk(mockFn));
+      const meta = await adapter.extractWithMetadata(
+        "Pesan 30 topi hitam",
+        "few-shot-repair"
+      );
+
+      expect(mockFn).toHaveBeenCalledTimes(1);
+      expect(meta.repaired).toBe(false);
+      expect(meta.specification).toBeNull();
+      expect(meta.errorCode).toBe(item.expectedCode);
+    }
   });
 
   it("memetakan kegagalan koneksi jaringan menjadi AI_CONNECTION_ERROR dan validasi env mencegah nilai rahasia bocor", async () => {

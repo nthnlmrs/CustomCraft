@@ -51,6 +51,12 @@ customcraft/
     shared/
       src/
       package.json
+  eval/
+    dataset.json
+    baseline-regex.ts
+    metrics.ts
+    run.ts
+    eval.test.ts
   .env.example
   .gitignore
   eslint.config.mjs
@@ -91,14 +97,15 @@ Copy-Item apps/web/.env.example apps/web/.env.local
 
 ### Variabel Environment Backend (`apps/api/.env`)
 
-| Variabel        | Deskripsi                                                                                                              |
-| --------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `AI_BASE_URL`   | Base URL OpenAI-compatible API. Digunakan persis sebagaimana tertulis tanpa penambahan `/v1` otomatis.                 |
-| `AI_API_KEY`    | Kunci autentikasi ke provider AI (untuk server lokal tanpa autentikasi tetap wajib diisi nilai placeholder nonkosong). |
-| `AI_MODEL`      | ID model yang tersedia pada provider pengguna.                                                                         |
-| `AI_TIMEOUT_MS` | Batas waktu tunggu request ke layanan AI dalam milidetik (default: `120000`).                                          |
-| `API_PORT`      | Port HTTP backend (default: `3001`).                                                                                   |
-| `WEB_ORIGIN`    | Origin frontend yang diizinkan oleh kebijakan CORS (default: `http://localhost:3000`).                                 |
+| Variabel                 | Deskripsi                                                                                                                                |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `AI_BASE_URL`            | Base URL OpenAI-compatible API. Digunakan persis sebagaimana tertulis tanpa penambahan `/v1` otomatis.                                   |
+| `AI_API_KEY`             | Kunci autentikasi ke provider AI (untuk server lokal tanpa autentikasi tetap wajib diisi nilai placeholder nonkosong).                   |
+| `AI_MODEL`               | ID model yang tersedia pada provider pengguna.                                                                                           |
+| `AI_TIMEOUT_MS`          | Batas waktu tunggu request ke layanan AI dalam milidetik (default: `120000`).                                                            |
+| `API_PORT`               | Port HTTP backend (default: `3001`).                                                                                                     |
+| `WEB_ORIGIN`             | Origin frontend yang diizinkan oleh kebijakan CORS (default: `http://localhost:3000`).                                                   |
+| `ENABLE_DATASET_CAPTURE` | Mengaktifkan perekaman dataset Human-in-the-Loop saat `/api/quote` tervalidasi (`true`/`false`, otomatis nonaktif saat `NODE_ENV=test`). |
 
 ### Variabel Environment Frontend (`apps/web/.env.local`)
 
@@ -170,6 +177,70 @@ npm run format:check
 
 # Mem-build package shared, backend API, dan frontend Next.js
 npm run build
+```
+
+## Strategi Ekstraksi AI & Modul Evaluasi (`eval/`)
+
+### Strategi Prompting & Validation-Guided Self-Repair
+
+Adapter `OpenAICompatibleClient` mendukung tiga strategi (`ExtractionStrategy`):
+
+- `zero-shot`: System prompt aturan ketat tanpa contoh.
+- `few-shot`: System prompt aturan ketat ditambah 5 contoh pasangan input-output JSON (standar lengkap, parsial, bahasa santai dengan satuan `lusin`, penolakan nilai di luar katalog menjadi `null`, dan revisi singkat).
+- `few-shot-repair` (**default runtime Express**): Menggunakan prompt `few-shot` ditambah maksimal **1 kali Validation-Guided Self-Repair** apabila output model gagal `JSON.parse` atau gagal validasi `RawOrderSpecificationSchema`. Mekanisme self-repair tidak dijalankan untuk error autentikasi (`401`/`403`), `404`, rate limit (`429`), koneksi, atau timeout.
+
+### Menjalankan Benchmark Evaluasi (`npm run eval`)
+
+Modul `eval/` membandingkan 4 mode ekstraksi (`regex-baseline`, `llm-zero-shot`, `llm-few-shot`, dan `llm-few-shot-repair`) terhadap seed dataset 50 kasus berbahasa Indonesia (`eval/dataset.json`) maupun dataset hasil konfirmasi pengguna.
+
+```bash
+# Menjalankan seluruh 4 mode pada seluruh seed dataset (50 kasus)
+npm run eval
+
+# Membatasi jumlah kasus uji (misal 10 kasus pertama)
+npm run eval -- --limit=10
+
+# Menjalankan satu mode tertentu (misal regex-baseline secara offline tanpa LLM)
+npm run eval -- --mode=regex-baseline
+
+# Memilih sumber dataset: seed (default), captured, atau all (gabungan seed + captured)
+npm run eval -- --dataset=seed
+npm run eval -- --dataset=captured
+npm run eval -- --dataset=all --limit=20
+```
+
+Hasil evaluasi dicetak ke terminal dan disimpan secara lokal (diabaikan oleh Git) ke:
+
+- `eval/results/latest-report.json`
+- `eval/results/latest-summary.md`
+
+### Human-in-the-Loop Data Flywheel (`eval/captured-dataset.json`)
+
+CustomCraft tidak pernah menyimpan output mentah AI sebagai ground truth. Ketika `ENABLE_DATASET_CAPTURE=true` dan pengguna menekan **Hitung Estimasi** (`POST /api/quote`) hingga spesifikasi lulus validasi penuh (`ConfirmedOrderSpecificationSchema`), backend merekam pasangan percakapan (`sourceTurns`) dan spesifikasi yang telah dikonfirmasi manusia ke `eval/captured-dataset.json` (dengan deduplikasi otomatis berdasarkan `turns` + `expectedSpecification`). File ini diabaikan oleh `.gitignore` dan tidak pernah dimasukkan ke dalam few-shot system prompt.
+
+Contoh struktur item pada `eval/captured-dataset.json`:
+
+```json
+[
+  {
+    "id": "cap-001",
+    "category": "captured",
+    "turns": [
+      "Saya mau pesan 50 topi hitam bahan drill",
+      "Pakai bordir di depan ukuran 8 cm"
+    ],
+    "expectedSpecification": {
+      "quantity": 50,
+      "color": "hitam",
+      "material": "drill",
+      "customizationMethod": "bordir",
+      "logoPosition": "depan",
+      "logoWidthCm": 8
+    },
+    "wasCorrectedByUser": false,
+    "capturedAt": "2026-11-29T05:00:00.000Z"
+  }
+]
 ```
 
 ## Endpoint Backend API

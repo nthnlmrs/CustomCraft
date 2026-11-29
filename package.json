@@ -17,6 +17,7 @@
     "build": "npm run build --workspace=@customcraft/shared && npm run build --workspace=@customcraft/api && npm run build --workspace=@customcraft/web",
     "pretest": "npm run build --workspace=@customcraft/shared",
     "test": "vitest run",
+    "eval": "npm run build --workspace=@customcraft/shared && tsx eval/run.ts",
     "lint": "eslint . --max-warnings=0",
     "format": "prettier --write .",
     "format:check": "prettier --check ."

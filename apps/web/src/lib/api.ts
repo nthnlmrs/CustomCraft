@@ -103,10 +103,24 @@ export async function requestOrderExtraction(
   return (await response.json()) as ExtractResponse;
 }
 
+export interface QuoteCaptureMetadata {
+  sourceTurns?: string[];
+  aiInitialSpecification?: RawOrderSpecification;
+}
+
 export async function requestOrderQuotation(
-  specification: Record<string, unknown>
+  specification: Record<string, unknown>,
+  captureMetadata?: QuoteCaptureMetadata
 ): Promise<QuoteResponse> {
   let response: Response;
+  const requestBody: Record<string, unknown> = { specification };
+  if (captureMetadata?.sourceTurns && captureMetadata.sourceTurns.length > 0) {
+    requestBody.sourceTurns = captureMetadata.sourceTurns;
+  }
+  if (captureMetadata?.aiInitialSpecification) {
+    requestBody.aiInitialSpecification = captureMetadata.aiInitialSpecification;
+  }
+
   try {
     response = await fetch(`${getApiBaseUrl()}/api/quote`, {
       method: "POST",
@@ -114,7 +128,7 @@ export async function requestOrderQuotation(
         "Content-Type": "application/json",
         Accept: "application/json",
       },
-      body: JSON.stringify({ specification }),
+      body: JSON.stringify(requestBody),
     });
   } catch {
     throw new FrontendApiError(

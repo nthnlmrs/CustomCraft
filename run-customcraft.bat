@@ -3,7 +3,7 @@ setlocal EnableDelayedExpansion
 cd /d "%~dp0"
 
 echo ==================================================
-echo   CustomCraft - Smart Launcher (Backend ^& Web)
+echo   CustomCraft - Smart Launcher
 echo ==================================================
 echo.
 
@@ -34,6 +34,7 @@ set "AI_MODEL="
 set "AI_TIMEOUT_MS="
 set "API_PORT="
 set "WEB_ORIGIN="
+set "ENABLE_DATASET_CAPTURE="
 set "NEEDS_API_ENV=0"
 
 if not exist "apps\api\.env" (
@@ -49,10 +50,11 @@ if not exist "apps\api\.env" (
     if /i "!KEY!"=="AI_TIMEOUT_MS" set "AI_TIMEOUT_MS=!VAL!"
     if /i "!KEY!"=="API_PORT" set "API_PORT=!VAL!"
     if /i "!KEY!"=="WEB_ORIGIN" set "WEB_ORIGIN=!VAL!"
+    if /i "!KEY!"=="ENABLE_DATASET_CAPTURE" set "ENABLE_DATASET_CAPTURE=!VAL!"
   )
 )
 
-REM Deteksi apakah ada field yang kosong atau masih placeholder
+REM Deteksi apakah ada field utama yang kosong atau masih placeholder
 if "!AI_BASE_URL!"=="" set "NEEDS_API_ENV=1"
 if "!AI_API_KEY!"=="" set "NEEDS_API_ENV=1"
 if "!AI_API_KEY!"=="local-development-key" set "NEEDS_API_ENV=1"
@@ -64,11 +66,38 @@ if "!WEB_ORIGIN!"=="" set "NEEDS_API_ENV=1"
 
 if "!NEEDS_API_ENV!"=="1" (
   call :setup_api_env
+) else if "!ENABLE_DATASET_CAPTURE!"=="" (
+  set "ENABLE_DATASET_CAPTURE=true"
+  call :write_api_env
 )
 
-REM 4. Uji koneksi ke provider AI sebelum menjalankan server
+REM 4. Uji koneksi ke provider AI sebelum menjalankan aksi
 call :verify_ai_connection
 
+REM 5. Pilihan aksi (Default Enter = Jalankan Backend & Frontend)
+:ask_action_menu
+echo Pilih mode eksekusi:
+echo   [1] Jalankan Aplikasi Web ^& Backend ^(Default - tekan Enter^)
+echo   [2] Uji Akurasi AI - Semua 50 Contoh Soal ^(npm run eval^)
+echo   [3] Uji Akurasi AI - Tes Cepat 5 Soal ^(npm run eval -- --limit=5^)
+echo   [4] Uji Akurasi AI - Riwayat Pesanan Web ^(npm run eval -- --dataset=captured^)
+echo.
+set "ACTION_CHOICE="
+set /p "ACTION_CHOICE=Pilihan Anda [Enter = 1]: "
+for /f "tokens=1" %%X in ("!ACTION_CHOICE!") do set "ACTION_CHOICE=%%X"
+
+if "!ACTION_CHOICE!"=="" goto launch_servers
+if "!ACTION_CHOICE!"=="1" goto launch_servers
+if "!ACTION_CHOICE!"=="2" goto run_eval_full
+if "!ACTION_CHOICE!"=="3" goto run_eval_quick
+if "!ACTION_CHOICE!"=="4" goto run_eval_captured
+
+echo [Peringatan] Pilihan "!ACTION_CHOICE!" tidak dikenali. Silakan ketik 1, 2, 3, atau 4.
+echo.
+goto ask_action_menu
+
+:launch_servers
+echo.
 echo [1/2] Membuka terminal Backend ^(http://localhost:!API_PORT!^)...
 start "CustomCraft Backend (API)" cmd /k "cd /d ""%~dp0"" && npm run dev:api"
 
@@ -77,7 +106,32 @@ start "CustomCraft Frontend (Web)" cmd /k "cd /d ""%~dp0"" && npm run dev:web"
 
 echo.
 echo Kedua server sedang berjalan di jendela terminal terpisah.
+echo Dataset Capture: !ENABLE_DATASET_CAPTURE!
 echo Buka browser di: http://localhost:3000
+echo.
+pause
+exit /b 0
+
+:run_eval_full
+echo.
+echo [Eval] Menguji akurasi AI pada seluruh 50 contoh soal...
+call npm run eval
+echo.
+pause
+exit /b 0
+
+:run_eval_quick
+echo.
+echo [Eval] Menguji akurasi AI secara cepat pada 5 soal pertama...
+call npm run eval -- --limit=5
+echo.
+pause
+exit /b 0
+
+:run_eval_captured
+echo.
+echo [Eval] Menguji akurasi AI pada riwayat pesanan terkonfirmasi ^(eval\captured-dataset.json^)...
+call npm run eval -- --dataset=captured
 echo.
 pause
 exit /b 0
@@ -88,7 +142,7 @@ echo --- Konfigurasi Environment Backend ^(apps\api\.env^) ---
 
 :ask_base_url
 if not "!AI_BASE_URL!"=="" goto check_base_url_slash
-set /p "AI_BASE_URL=Masukkan AI_BASE_URL ^(contoh: https://xxx.trycloudflare.com/v1^): "
+set /p "AI_BASE_URL=Masukkan AI_BASE_URL (contoh: https://xxx.trycloudflare.com/v1): "
 if "!AI_BASE_URL!"=="" (
   echo [Peringatan] AI_BASE_URL tidak boleh kosong.
   goto ask_base_url
@@ -127,7 +181,7 @@ if not "!DETECTED_MODEL!"=="" (
 )
 
 :ask_model_manual
-set /p "AI_MODEL=Masukkan AI_MODEL ^(contoh: qwen2.5:7b^): "
+set /p "AI_MODEL=Masukkan AI_MODEL (contoh: qwen2.5:7b): "
 if "!AI_MODEL!"=="" (
   echo [Peringatan] AI_MODEL tidak boleh kosong.
   goto ask_model_manual
@@ -152,12 +206,21 @@ if "!PORT_INPUT!"=="" (
 )
 
 :ask_origin
-if not "!WEB_ORIGIN!"=="" goto save_initial_env
+if not "!WEB_ORIGIN!"=="" goto ask_capture
 set /p "ORIGIN_INPUT=Masukkan WEB_ORIGIN [default http://localhost:3000]: "
 if "!ORIGIN_INPUT!"=="" (
   set "WEB_ORIGIN=http://localhost:3000"
 ) else (
   set "WEB_ORIGIN=!ORIGIN_INPUT!"
+)
+
+:ask_capture
+if not "!ENABLE_DATASET_CAPTURE!"=="" goto save_initial_env
+set /p "CAPTURE_INPUT=Aktifkan ENABLE_DATASET_CAPTURE (true/false) [default true]: "
+if "!CAPTURE_INPUT!"=="" (
+  set "ENABLE_DATASET_CAPTURE=true"
+) else (
+  set "ENABLE_DATASET_CAPTURE=!CAPTURE_INPUT!"
 )
 
 :save_initial_env
@@ -203,7 +266,7 @@ echo.
 
 :reask_base_url
 set "NEW_BASE_URL="
-set /p "NEW_BASE_URL=Masukkan AI_BASE_URL baru ^(contoh: https://xxx.trycloudflare.com/v1^): "
+set /p "NEW_BASE_URL=Masukkan AI_BASE_URL baru (contoh: https://xxx.trycloudflare.com/v1): "
 if "!NEW_BASE_URL!"=="" (
   echo [Peringatan] AI_BASE_URL tidak boleh kosong.
   goto reask_base_url
@@ -221,6 +284,7 @@ goto verify_ai_connection
   echo AI_TIMEOUT_MS=!AI_TIMEOUT_MS!
   echo API_PORT=!API_PORT!
   echo WEB_ORIGIN=!WEB_ORIGIN!
+  echo ENABLE_DATASET_CAPTURE=!ENABLE_DATASET_CAPTURE!
 ) > "apps\api\.env"
 echo [OK] Konfigurasi apps\api\.env disimpan.
 goto :eof
